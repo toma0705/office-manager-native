@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/Button";
 import { PlatformIcon } from "@/components/ui/PlatformIcon";
 import { useAuth } from "@/context/AuthContext";
 import { createUsersApi } from "@/api/client";
+import { isSessionInvalid } from "@/api/errors";
 import { TEST_MODE } from "@/constants/config";
 import type { RootStackParamList } from "@/navigation/AppNavigator";
 import {
@@ -44,6 +45,8 @@ export const HomeScreen: React.FC = () => {
   const [locationMessage, setLocationMessage] =
     useState("ビーコンを確認しています...");
   const backgroundSetupAttemptedRef = useRef(false);
+  // 最新の在室状況を取れなかったか（電波が悪いときなど）
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const entered = Boolean(user?.entered);
 
@@ -54,13 +57,20 @@ export const HomeScreen: React.FC = () => {
       const response = await api.usersMeGet();
       setEnteredUsers(response.enteredUsers ?? []);
       setUserState(response.user);
+      setLoadFailed(false);
     } catch (error) {
-      console.error("Failed to load home data", error);
-      Alert.alert(
-        "エラー",
-        "ユーザー情報の取得に失敗しました。ログインし直してください。",
-        [{ text: "OK", onPress: () => void signOut() }]
-      );
+      console.warn("Failed to load home data", error);
+      if (isSessionInvalid(error)) {
+        // トークンが無効・ユーザーが削除された → ログインし直してもらう
+        Alert.alert(
+          "ログインの有効期限が切れました",
+          "もう一度ログインしてください。",
+          [{ text: "OK", onPress: () => void signOut() }]
+        );
+        return;
+      }
+      // 電波が悪いなど一時的な失敗 → ログアウトせず、画面に出すだけ（前面に戻ったときなどに取り直す）
+      setLoadFailed(true);
     }
   }, [setUserState, signOut, token]);
 
@@ -160,6 +170,11 @@ export const HomeScreen: React.FC = () => {
 
       <StatusTitle entered={entered} />
       <Text style={styles.locationStatus}>{locationMessage}</Text>
+      {loadFailed && (
+        <Text style={styles.loadError}>
+          最新の在室状況を取得できませんでした。電波の状態を確かめてください。
+        </Text>
+      )}
       {TEST_MODE && (
         <Text style={styles.testModeNotice}>
           テストモード: 検知と記録の結果をこの端末に通知します
@@ -220,6 +235,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     color: colors.text,
+  },
+  loadError: {
+    textAlign: "center",
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.danger,
   },
   testModeNotice: {
     textAlign: "center",

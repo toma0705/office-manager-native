@@ -8,6 +8,7 @@ import { RegisterScreen } from "@/screens/RegisterScreen";
 import { ResetPasswordRequestScreen } from "@/screens/ResetPasswordRequestScreen";
 import { HomeScreen } from "@/screens/HomeScreen";
 import { UsersScreen } from "@/screens/UsersScreen";
+import { UnreachableScreen } from "@/screens/UnreachableScreen";
 import { Spinner } from "@/components/ui/Spinner";
 import { namedSizeMap } from "@/utils/size";
 import { colors } from "@/theme/colors";
@@ -39,6 +40,8 @@ export const AppNavigator: React.FC = () => {
     <NavigationContainer>
       {status === "checking" ? (
         <LoadingScreen />
+      ) : status === "unreachable" ? (
+        <UnreachableScreen />
       ) : (
         <Stack.Navigator screenOptions={{ headerShown: false }}>
           {status !== "signedIn" ? (
