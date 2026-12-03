@@ -11,6 +11,7 @@ import React, {
   useState,
 } from "react";
 import { createUsersApi } from "@/api/client";
+import { isSessionInvalid } from "@/api/errors";
 import {
   stopBackgroundAttendanceMonitoring,
   syncBackgroundAttendanceSnapshot,
@@ -22,7 +23,13 @@ import {
 import { credentialStorage } from "@/storage/credentialStorage";
 import { tokenStorage } from "@/storage/tokenStorage";
 
-type AuthStatus = "checking" | "signedOut" | "signedIn";
+/**
+ * - checking: 起動して、保存しているログインを確かめている
+ * - signedOut: ログインしていない
+ * - signedIn: ログインしている
+ * - unreachable: ログインはしているが、サーバーに繋がらなかった（もう一度試せる）
+ */
+type AuthStatus = "checking" | "signedOut" | "signedIn" | "unreachable";
 
 type AuthContextValue = {
   status: AuthStatus;
@@ -32,6 +39,8 @@ type AuthContextValue = {
   signOut: (options?: { forgetCredentials?: boolean }) => Promise<void>;
   /** 画面で取り直したユーザー情報を反映する */
   setUserState: (user: UserSafe | null) => void;
+  /** サーバーに繋がらなかったとき（unreachable）に、もう一度試す */
+  retry: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -43,8 +52,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [user, setUser] = useState<UserSafe | null>(null);
   const [token, setToken] = useState<string | null>(null);
 
-  /** アプリを開いたとき、保存しているログインを使う（Face ID などで本人か確かめてから） */
-  const loadSession = useCallback(async () => {
+  /**
+   * アプリを開いたとき、保存しているログインを使う（Face ID などで本人か確かめてから）。
+   * 「もう一度試す」のときは、Face ID は済んでいるので飛ばす。
+   */
+  const loadSession = useCallback(async (skipBiometrics = false) => {
     setStatus("checking");
     const stored = await tokenStorage.get();
     if (!stored) {
@@ -58,6 +70,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       // 生体認証を使えない・失敗・キャンセルなら、保存しているログインを消してログイン画面に戻す
       if (
         canUseBiometrics &&
+        !skipBiometrics &&
         !(await authenticateWithBiometrics("Face IDでロック解除")).ok
       ) {
         await Promise.all([tokenStorage.remove(), credentialStorage.remove()]);
@@ -75,10 +88,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       setStatus("signedIn");
     } catch (error) {
       console.warn("Failed to restore session", error);
-      await tokenStorage.remove();
-      setToken(null);
-      setUser(null);
-      setStatus("signedOut");
+      if (isSessionInvalid(error)) {
+        // トークンが無効・ユーザーが削除された → ログインし直してもらう
+        await tokenStorage.remove();
+        setToken(null);
+        setUser(null);
+        setStatus("signedOut");
+        return;
+      }
+      // 電波が悪い・サーバーが一時的に失敗した → ログインは消さずに、もう一度試せるようにする
+      setToken(stored);
+      setStatus("unreachable");
     }
   }, []);
 
@@ -139,9 +159,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     [token]
   );
 
+  const retry = useCallback(() => loadSession(true), [loadSession]);
+
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, token, signIn, signOut, setUserState }),
-    [signIn, signOut, status, token, user, setUserState]
+    () => ({ status, user, token, signIn, signOut, setUserState, retry }),
+    [signIn, signOut, status, token, user, setUserState, retry]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
